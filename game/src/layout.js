@@ -1,150 +1,101 @@
-// One place that knows where everything on screen is: the renderer draws
-// these rectangles and the input handler clicks them, so the two can never
-// drift apart. All coordinates are in the 1280x720 logical playfield.
-import { CROPS, ORDER_SLOTS } from './config.js';
-import { bedCount } from './state.js';
+// Where everything sits on the 1280×720 canvas, computed fresh from the
+// state each frame. The driver and the click handler both read this one
+// object, so a button you can see is always the button you can click:
+// layout.plots, layout.seeds (with .buy5), layout.tools, layout.orders
+// (with .fill), layout.sellButton, layout.endDayButton, layout.startButton.
 
-export const TOP_BAR = { x: 0, y: 0, w: 1280, h: 56 };
-export const GARDEN = { x: 16, y: 68, w: 856, h: 640 };
-export const SIDEBAR = { x: 888, y: 68, w: 376, h: 640 };
+import { CROPS, PLOT_COLS, SEASON_DAYS, TOOLS, UPGRADES } from './config.js';
 
-const BED_GAP = 10;
-const BED_COLS = 5;
-export const BED_W = (GARDEN.w - BED_GAP * (BED_COLS - 1)) / BED_COLS; // 163.2
-export const BED_H = 148;
+const GARDEN_X = 20;
+const GARDEN_Y = 100;
+const PLOT_W = 140;
+const PLOT_H = 100;
+const GAP_X = 10;
+const GAP_Y = 12;
 
-// Rectangle of bed `index` (0-19, five columns).
-export function bedRect(index) {
-  const col = index % BED_COLS;
-  const row = Math.floor(index / BED_COLS);
-  return {
-    x: GARDEN.x + col * (BED_W + BED_GAP),
-    y: GARDEN.y + row * (BED_H + BED_GAP),
-    w: BED_W,
-    h: BED_H,
-  };
-}
+const SIDE_X = 776;
+const SIDE_W = 488;
 
-// The strip where the locked fourth row waits until the extra row is bought.
-export function lockedRowRect() {
-  return {
-    x: GARDEN.x,
-    y: GARDEN.y + 3 * (BED_H + BED_GAP),
-    w: GARDEN.w,
-    h: BED_H,
-  };
-}
-
-function inside(rect, x, y) {
-  return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
-}
-
-// Every clickable rectangle on the play screen, rebuilt from the state.
-export function computeLayout(state) {
+export function computeLayout(state, screen) {
   const layout = {
     plots: [],
-    tools: [],
     seeds: [],
+    tools: [],
     orders: [],
     upgrades: [],
-    sellButton: null,
-    endDayButton: null,
-    muteButton: null,
-    startButton: { x: 490, y: 520, w: 300, h: 64 },
-    helpButton: { x: 490, y: 596, w: 300, h: 44 },
-    restartButton: { x: 490, y: 560, w: 300, h: 64 },
-    titleButton: { x: 490, y: 636, w: 300, h: 44 },
-    seasonChips: [],
+    calendar: [],
+    startButton: { x: 490, y: 498, w: 300, h: 64 },
+    howButton: { x: 490, y: 574, w: 300, h: 44 },
+    againButton: { x: 490, y: 516, w: 300, h: 64 },
+    sellButton: { x: 908, y: 584, w: 128, h: 46 },
+    endDayButton: { x: 1052, y: 584, w: 212, h: 46 },
+    muteButton: { x: 1180, y: 646, w: 84, h: 28 },
+    pauseButton: { x: 1076, y: 646, w: 88, h: 28 },
+    coinsBox: { x: 1004, y: 10, w: 260, h: 62 },
   };
-  const count = bedCount(state);
-  for (let i = 0; i < count; i += 1) layout.plots.push(bedRect(i));
 
-  // Season calendar: 20 day chips across the top bar.
-  const chipW = 24;
-  const chipGap = 4;
-  const chipsW = 20 * chipW + 19 * chipGap;
-  const chipsX = 640 - chipsW / 2;
-  for (let d = 1; d <= 20; d += 1) {
-    layout.seasonChips.push({ x: chipsX + (d - 1) * (chipW + chipGap), y: 16, w: chipW, h: 26, day: d });
+  for (let i = 0; i < state.plots.length; i += 1) {
+    const row = Math.floor(i / PLOT_COLS);
+    const col = i % PLOT_COLS;
+    layout.plots.push({
+      x: GARDEN_X + col * (PLOT_W + GAP_X),
+      y: GARDEN_Y + row * (PLOT_H + GAP_Y),
+      w: PLOT_W,
+      h: PLOT_H,
+    });
   }
 
-  // Right sidebar, stacked top to bottom with a running cursor.
-  // The stack is budgeted to end by y=712: tools 50, seeds 6x36, harvest 48,
-  // orders 3x42, upgrades 38, end-day 40, with small gaps between sections.
-  let y = SIDEBAR.y;
-  const toolW = (SIDEBAR.w - 4 * 6) / 5;
-  for (let i = 0; i < 5; i += 1) {
-    layout.tools.push({ x: SIDEBAR.x + i * (toolW + 6), y, w: toolW, h: 50, index: i });
+  CROPS.forEach((crop, i) => {
+    const y = 116 + i * 36;
+    layout.seeds.push({
+      crop: crop.id,
+      x: SIDE_X,
+      y,
+      w: SIDE_W,
+      h: 32,
+      buy5: { x: SIDE_X + SIDE_W - 58, y: y + 3, w: 52, h: 26 },
+    });
+  });
+
+  TOOLS.forEach((tool, i) => {
+    layout.tools.push({
+      tool: tool.id,
+      x: 20 + i * 140,
+      y: 584,
+      w: 132,
+      h: 46,
+    });
+  });
+
+  state.orders.forEach((order, i) => {
+    const y = 400 + i * 36;
+    layout.orders.push({
+      crop: order.crop,
+      x: SIDE_X,
+      y,
+      w: SIDE_W,
+      h: 32,
+      fill: { x: SIDE_X + SIDE_W - 84, y: y + 3, w: 78, h: 26 },
+    });
+  });
+
+  UPGRADES.forEach((up, i) => {
+    layout.upgrades.push({
+      id: up.id,
+      x: SIDE_X + i * 164,
+      y: 536,
+      w: 158,
+      h: 30,
+    });
+  });
+
+  for (let d = 1; d <= SEASON_DAYS; d += 1) {
+    layout.calendar.push({ day: d, x: 340 + (d - 1) * 32, y: 14, w: 30, h: 48 });
   }
-  y += 50 + 6;
-  layout.seedHeader = { x: SIDEBAR.x, y, w: SIDEBAR.w, h: 18 };
-  y += 18 + 2;
-  for (let i = 0; i < CROPS.length; i += 1) {
-    const row = { x: SIDEBAR.x, y, w: SIDEBAR.w, h: 36, crop: CROPS[i].id };
-    row.buy1 = { x: SIDEBAR.x + SIDEBAR.w - 116, y: y + 5, w: 54, h: 26 };
-    row.buy5 = { x: SIDEBAR.x + SIDEBAR.w - 58, y: y + 5, w: 54, h: 26 };
-    layout.seeds.push(row);
-    y += 36 + 2;
-  }
-  y += 4;
-  layout.harvestBox = { x: SIDEBAR.x, y, w: SIDEBAR.w, h: 48 };
-  layout.sellButton = { x: SIDEBAR.x + SIDEBAR.w - 110, y: y + 7, w: 104, h: 34 };
-  y += 48 + 6;
-  layout.orderHeader = { x: SIDEBAR.x, y, w: SIDEBAR.w, h: 18 };
-  y += 18 + 2;
-  for (let i = 0; i < ORDER_SLOTS; i += 1) {
-    const row = { x: SIDEBAR.x, y, w: SIDEBAR.w, h: 42, index: i };
-    row.fill = { x: SIDEBAR.x + SIDEBAR.w - 62, y: y + 7, w: 56, h: 28 };
-    layout.orders.push(row);
-    y += 42 + 3;
-  }
-  y += 4;
-  layout.upgradeHeader = { x: SIDEBAR.x, y, w: SIDEBAR.w, h: 18 };
-  y += 18 + 2;
-  const upW = (SIDEBAR.w - 2 * 6) / 3;
-  for (let i = 0; i < 3; i += 1) {
-    layout.upgrades.push({ x: SIDEBAR.x + i * (upW + 6), y, w: upW, h: 38, index: i });
-  }
-  y += 38 + 6;
-  layout.endDayButton = { x: SIDEBAR.x, y, w: SIDEBAR.w, h: 40 };
-  layout.muteButton = { x: 1240, y: 10, w: 32, h: 32 };
+
   return layout;
 }
 
-// What a click at logical (x, y) hits, or null.
-export function hitTest(layout, state, x, y, screen) {
-  if (screen === 'title') {
-    if (inside(layout.startButton, x, y)) return { kind: 'start' };
-    if (inside(layout.helpButton, x, y)) return { kind: 'help' };
-    return null;
-  }
-  if (screen === 'over') {
-    if (inside(layout.restartButton, x, y)) return { kind: 'restart' };
-    if (inside(layout.titleButton, x, y)) return { kind: 'title' };
-    return null;
-  }
-  if (inside(layout.muteButton, x, y)) return { kind: 'mute' };
-  if (inside(layout.endDayButton, x, y)) return { kind: 'endDay' };
-  if (inside(layout.sellButton, x, y)) return { kind: 'sell' };
-  for (let i = 0; i < layout.plots.length; i += 1) {
-    if (inside(layout.plots[i], x, y)) return { kind: 'plot', index: i };
-  }
-  for (let i = 0; i < layout.tools.length; i += 1) {
-    if (inside(layout.tools[i], x, y)) return { kind: 'tool', index: i };
-  }
-  for (let i = 0; i < layout.seeds.length; i += 1) {
-    const row = layout.seeds[i];
-    if (inside(row.buy1, x, y)) return { kind: 'buySeed', crop: row.crop, count: 1 };
-    if (inside(row.buy5, x, y)) return { kind: 'buySeed', crop: row.crop, count: 5 };
-    if (inside(row, x, y)) return { kind: 'selectSeed', crop: row.crop };
-  }
-  for (let i = 0; i < layout.orders.length; i += 1) {
-    const row = layout.orders[i];
-    if (inside(row.fill, x, y)) return { kind: 'fillOrder', index: i };
-  }
-  for (let i = 0; i < layout.upgrades.length; i += 1) {
-    if (inside(layout.upgrades[i], x, y)) return { kind: 'upgrade', index: i };
-  }
-  if (!state.extraRow && inside(lockedRowRect(), x, y)) return { kind: 'upgrade', index: 0 };
-  return null;
+export function pointIn(rect, x, y) {
+  return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }

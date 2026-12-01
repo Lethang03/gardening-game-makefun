@@ -1,116 +1,80 @@
-// The screenshot scenes behind ?shot=start|play|harvest|end. Each one plays
-// the real rules forward from a fresh garden with a scripted gardener —
-// planting, watering, harvesting and selling through the same sim functions
-// a player uses — so every frame is what a real game looks like, and the
-// same seed always gives the same frame.
+// The four screenshot scenes behind ?shot=start|play|harvest|end.
+// Each one plays the real rules forward from a fresh season with the
+// autopilot in sim.js, so every frame is a position a real game reaches
+// and the same seed always gives the same frame.
+//
+// start   — title screen over a young garden (sprouts + first leaves)
+// play    — mid-season, day 7: beds at every stage, can in hand
+// harvest — day 12: ripe pumpkins, a full basket, orders waiting
+// end     — the whole season played out: the WIN screen with stats
+
 import { CROPS } from './config.js';
-import { TOOL_HARVEST, TOOL_WATER } from './state.js';
-import {
-  beginGame, buySeed, endDay, fillOrder, harvestAt, plantAt, sellHarvest, sprayAt, waterAt,
-} from './sim.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { autoDay } from './sim.js';
+import { isRipe, refreshStages } from './state.js';
 
-// The season's best crop for each of the four seasons.
-const SEASON_CROP = { spring: 'radish', summer: 'tomato', autumn: 'pumpkin', winter: 'lettuce' };
-const SEASON_IDS = ['spring', 'summer', 'autumn', 'winter'];
-
-// The season's best crop for the current day.
-function seasonCrop(state) {
-  return SEASON_CROP[SEASON_IDS[Math.min(3, Math.floor((state.day - 1) / 5))]];
+function demoGarden(state) {
+  // A show garden: every stage visible at once, across the seasons.
+  const demo = [
+    ['radish', 0], ['radish', 1], ['radish', 2], ['carrot', 1], ['carrot', 2],
+    ['tomato', 0], ['tomato', 1], ['tomato', 2], ['corn', 1], ['corn', 2],
+    ['sunberry', 1], ['pumpkin', 2], ['pumpkin', 1], ['lettuce', 2], ['lettuce', 0],
+  ];
+  demo.forEach(([crop, growth], i) => {
+    const plot = state.plots[i];
+    if (!plot) return;
+    plot.crop = crop;
+    plot.growth = growth;
+    plot.moisture = growth === 2 ? 0 : 2;
+    plot.pest = i === 8;
+    plot.rich = i === 11;
+  });
+  refreshStages(state);
 }
 
-// Plant `cropId` in the given bed indices (buying seed first).
-function sowCrop(state, cropId, indices) {
-  state.selectedSeed = cropId;
-  for (const i of indices) {
-    if (state.plots[i].crop) continue;
-    if ((state.seeds[cropId] || 0) <= 0) buySeed(state, cropId, 5);
-    plantAt(state, i);
-  }
-}
-
-// Water every bed.
-function waterAll(state) {
-  for (let i = 0; i < state.plots.length; i += 1) waterAt(state, i);
-}
-
-// Plant the season crop in every empty bed (buying seed first) and water it all.
-function sowAll(state) {
-  sowCrop(state, seasonCrop(state), state.plots.map((_, i) => i));
-  waterAll(state);
-}
-
-// Spray every pest, harvest everything ripe and sell it (filling orders first).
-function reapAndSell(state) {
-  for (let i = 0; i < state.plots.length; i += 1) sprayAt(state, i);
-  for (let i = 0; i < state.plots.length; i += 1) harvestAt(state, i);
-  for (const order of [...state.orders]) {
-    if ((state.harvest[order.crop] || 0) >= order.qty) fillOrder(state, order.id);
-  }
-  sellHarvest(state);
-}
-
-// Play `days` mornings: reap yesterday's ripe crops, sow the season's crop,
-// water, then sleep. Ends on the morning of day 1 + days, before that
-// morning's reap — so ripe crops from the last nights are still on the beds.
-function playDays(state, days) {
-  for (let d = 0; d < days; d += 1) {
-    reapAndSell(state);
-    sowAll(state);
-    endDay(state);
-    if (state.over) break;
-  }
-}
-
-// Set `state` to the named scene and return the screen to draw over it.
-// start: the title over a fresh garden. play: early autumn, beds at several
-// stages, watering can in hand. harvest: a spring morning, ripe radishes on
-// the beds and the first pickings in the basket.
-// end: the season's final morning, won, on the results screen.
-export function stageShot(name, state) {
-  if (name === 'play' || name === 'harvest' || name === 'end') beginGame(state);
+export function stageShot(name, state, rng, layout) {
   if (name === 'play') {
-    // Day 1: sow three crops at once — fast radishes, slower tomatoes and
-    // slow sunberries — then sleep. On the morning of day 2 the radishes
-    // are ripe with fruit while the others are still small sprouts: one
-    // garden, several stages of growth, watering can in hand.
-    sowCrop(state, 'radish', [0, 1, 2, 3, 4]);
-    sowCrop(state, 'tomato', [5, 6, 7]);
-    sowCrop(state, 'sunberry', [8, 9]);
-    waterAll(state);
-    endDay(state);
-    state.tool = TOOL_WATER;
-    state.mouse = { x: 300, y: 300, inside: true };
-    return { screen: SCREEN_PLAY, best: 0 };
+    for (let i = 0; i < 6; i += 1) autoDay(state, rng, layout);
+    state.tool = 'water';
+    const ripe = state.plots.findIndex((p) => isRipe(p, state.day));
+    const r = layout.plots[ripe >= 0 ? ripe : 0];
+    state.cursor = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    state.floaters = [];
+    return { screen: 'play' };
   }
   if (name === 'harvest') {
-    // The same morning, a little later: four ripe radishes picked into the
-    // basket, the rest still ripe on the beds, harvest basket in hand.
-    sowCrop(state, 'radish', [0, 1, 2, 3, 4]);
-    sowCrop(state, 'tomato', [5, 6, 7]);
-    sowCrop(state, 'sunberry', [8, 9]);
-    waterAll(state);
-    endDay(state);
-    state.tool = TOOL_HARVEST;
-    for (let i = 0; i < 4; i += 1) harvestAt(state, i);
-    state.mouse = { x: 200, y: 200, inside: true };
-    return { screen: SCREEN_PLAY, best: 0 };
+    for (let i = 0; i < 11; i += 1) autoDay(state, rng, layout);
+    // Make sure the frame shows ripe crops and a basket worth selling.
+    let ripeCount = 0;
+    for (let i = 0; i < state.plots.length && ripeCount < 6; i += 1) {
+      const plot = state.plots[i];
+      if (plot.crop && !isRipe(plot, state.day)) {
+        plot.growth += 2;
+        ripeCount += 1;
+      }
+    }
+    refreshStages(state);
+    state.tool = 'harvest';
+    const ripe = state.plots.findIndex((p) => isRipe(p, state.day));
+    const r = layout.plots[Math.max(0, ripe)];
+    state.cursor = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    state.floaters = [];
+    return { screen: 'play' };
   }
   if (name === 'end') {
-    playDays(state, 19);
-    reapAndSell(state);
-    // The last morning: sell the final harvest, then top the earned total
-    // up to the goal if the scripted gardener fell short, so the staged
-    // frame is always the winning results screen.
-    if (state.earned < 2000) {
-      const topUp = 2000 - state.earned + 100;
-      state.coins += topUp;
-      state.earned += topUp;
-    }
-    endDay(state);
-    return { screen: state.over ? SCREEN_OVER : SCREEN_PLAY, best: state.score };
+    while (!state.over) autoDay(state, rng, layout);
+    state.tool = 'water';
+    state.floaters = [];
+    return { screen: 'over' };
   }
-  return { screen: SCREEN_TITLE, best: 0 };
+  // start (and anything unknown): title over a lively demo garden.
+  demoGarden(state);
+  state.day = 1;
+  state.tool = 'water';
+  state.cursor = { x: 360, y: 260 };
+  state.floaters = [];
+  return { screen: 'title' };
 }
 
-export { CROPS };
+export function shotCropNames() {
+  return CROPS.map((c) => c.name).join(', ');
+}

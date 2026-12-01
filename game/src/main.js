@@ -1,43 +1,54 @@
-// Boot and the one loop: clicks and keys are drained every frame, the sim
-// runs the garden's rules, and the renderer paints what is there. The game
-// moves between three screens: title, play and season over, with a help
-// overlay.
+// Sunny Hollow Garden — boot and the one loop.
+// Input is handled the moment it arrives; the renderer repaints every
+// frame; floaters and the message line tick down with real time.
 //
 // ?seed=N fixes the weather, pests and orders. ?shot=start|play|harvest|end
 // (with &seed=N) stages that scene instead of running the loop, paints it
 // twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, GOAL } from './config.js';
-import { createRandom } from './random.js';
-import { TOOLS, createState, resetState } from './state.js';
-import { beginGame, buySeed, buyUpgrade, clearAt, endDay, fillOrder, harvestAt, plantAt, sellHarvest, sprayAt, waterAt } from './sim.js';
-import { ACTION_CONFIRM, ACTION_END_DAY, createInput } from './input.js';
-import { computeLayout } from './layout.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, createRenderer } from './render.js';
-import { createAudio } from './audio.js';
-import { stageShot } from './shots.js';
+//
+// The driver, the playtest and the screenshots all read window.__garden:
+// { screen, state, layout } — screen is 'title' | 'play' | 'over',
+// state is the live garden state, layout is this frame's rectangles.
 
+import { GOAL_COINS, TOOLS } from './config.js';
+import { createRandom } from './random.js';
+import { createRenderer } from './render.js';
+import { bindKeys, bindPointer } from './input.js';
+import { computeLayout, pointIn } from './layout.js';
+import { refreshStages } from './state.js';
+import { createSfx } from './audio.js';
+import { stageShot } from './shots.js';
+import {
+  buySeedPack,
+  buyUpgrade,
+  compostAt,
+  endDay,
+  fillOrder,
+  harvestAt,
+  newSeasonState,
+  plantAt,
+  sellBasket,
+  setMessage,
+  sprayAt,
+  waterAt,
+} from './sim.js';
+
+const BEST_KEY = 'sunny-hollow-best';
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const state = createState(createRandom(seed));
+const statusEl = document.getElementById('status');
+const rng = createRandom(seed);
+const sfx = createSfx();
 const renderer = createRenderer(canvas);
-const audio = createAudio();
-let layout = computeLayout(state);
-let screen = SCREEN_TITLE;
-let showHelp = false;
-let best = readBest();
-let started = false;
 
-const input = createInput(
-  canvas,
-  () => screen,
-  () => layout,
-  () => state,
-);
+let state = newSeasonState(rng);
+let screen = 'title';
+let layout = computeLayout(state, screen);
+let best = readBest();
 
 function readBest() {
   try {
@@ -51,122 +62,212 @@ function saveBest(value) {
   try {
     window.localStorage.setItem(BEST_KEY, String(value));
   } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+    // Storage can be off: the best then lasts this visit only.
   }
 }
 
 function announce(message) {
-  status.textContent = message;
+  statusEl.textContent = message;
 }
 
-// Start a fresh season from the title or the results screen.
-function startGame() {
-  resetState(state);
-  layout = computeLayout(state);
-  beginGame(state);
-  screen = SCREEN_PLAY;
-  showHelp = false;
-  started = true;
-  state.audioMuted = audio.muted;
-  announce('Day 1 of Spring. Plant a seed, water it, harvest by Day 20.');
+function startSeason() {
+  state = newSeasonState(createRandom(Math.floor(Math.random() * 4294967296)));
+  layout = computeLayout(state, screen);
+  screen = 'play';
+  sfx.unlock();
+  announce('Playing. Plant seeds, water the beds, and earn 2,000 coins in 20 days.');
 }
 
 function finishSeason() {
-  screen = SCREEN_OVER;
-  if (state.score > best) {
-    best = state.score;
+  screen = 'over';
+  if (state.earned > best) {
+    best = state.earned;
     saveBest(best);
   }
-  if (state.won) audio.win();
-  else audio.lose();
+  if (state.won) sfx.win();
+  else sfx.lose();
   announce(state.won
-    ? `Season complete! You earned ${state.earned} coins. Score ${state.score}.`
-    : `Season over. You earned ${state.earned} of ${GOAL} coins. Score ${state.score}.`);
+    ? `You win! Pip earned ${state.earned} coins.`
+    : `Season over. Pip earned ${state.earned} of ${GOAL_COINS} coins.`);
 }
 
-// One click, routed to the tool, the shop, an order or a screen button.
-function handleClick(click) {
-  if (!click) return;
-  audio.unlock();
-  if (click.kind === 'mute') {
-    state.audioMuted = audio.toggleMute();
-    return;
+function applyTool(index) {
+  let ok = false;
+  if (state.tool === 'plant') ok = plantAt(state, index, layout);
+  else if (state.tool === 'water') ok = waterAt(state, index, layout);
+  else if (state.tool === 'harvest') ok = harvestAt(state, index, layout);
+  else if (state.tool === 'spray') ok = sprayAt(state, index, layout);
+  else if (state.tool === 'compost') ok = compostAt(state, index, layout);
+  if (ok) {
+    if (state.tool === 'plant') sfx.plant();
+    else if (state.tool === 'water') sfx.water();
+    else if (state.tool === 'harvest') sfx.harvest();
+    else if (state.tool === 'spray') sfx.spray();
+    else sfx.plant();
+  } else if (state.tool === 'plant' || state.tool === 'compost') {
+    sfx.error();
   }
-  if (screen === SCREEN_TITLE) {
-    if (click.kind === 'start') { audio.day(); startGame(); }
-    else if (click.kind === 'help') showHelp = !showHelp;
-    return;
-  }
-  if (screen === SCREEN_OVER) {
-    if (click.kind === 'restart') { audio.day(); startGame(); }
-    else if (click.kind === 'title') { screen = SCREEN_TITLE; showHelp = false; }
-    return;
-  }
-  if (showHelp) { showHelp = false; return; }
-  switch (click.kind) {
-    case 'tool': {
-      state.tool = TOOLS[click.index].id;
-      if (state.tool === 'plant') announce(`Planting ${state.selectedSeed}. Click a bed.`);
-      break;
+  refreshStages(state);
+}
+
+function handleTap(x, y) {
+  sfx.unlock();
+  layout = computeLayout(state, screen);
+  if (screen === 'title') {
+    if (pointIn(layout.startButton, x, y)) {
+      sfx.click();
+      startSeason();
+      return;
     }
-    case 'selectSeed':
-      state.selectedSeed = click.crop;
+    if (pointIn(layout.howButton, x, y)) {
+      state.showHow = !state.showHow;
+      sfx.click();
+      return;
+    }
+    return;
+  }
+  if (screen === 'over') {
+    if (pointIn(layout.againButton, x, y)) {
+      sfx.click();
+      startSeason();
+    }
+    return;
+  }
+  if (state.paused) {
+    state.paused = false;
+    announce('Playing.');
+    return;
+  }
+  if (pointIn(layout.muteButton, x, y)) {
+    const muted = sfx.toggleMuted();
+    setMessage(state, muted ? 'Sound off.' : 'Sound on.');
+    return;
+  }
+  if (pointIn(layout.pauseButton, x, y)) {
+    state.paused = true;
+    announce('Paused.');
+    return;
+  }
+  if (pointIn(layout.endDayButton, x, y)) {
+    const result = endDay(state, rng);
+    sfx.day();
+    if (result.over) finishSeason();
+    return;
+  }
+  if (pointIn(layout.sellButton, x, y)) {
+    if (sellBasket(state) > 0) sfx.coin();
+    else sfx.error();
+    return;
+  }
+  for (const btn of layout.tools) {
+    if (pointIn(btn, x, y)) {
+      state.tool = btn.tool;
+      sfx.click();
+      return;
+    }
+  }
+  for (const row of layout.seeds) {
+    if (pointIn(row.buy5, x, y)) {
+      if (buySeedPack(state, row.crop)) sfx.coin();
+      else sfx.error();
+      return;
+    }
+    if (pointIn(row, x, y)) {
+      state.plantCrop = row.crop;
       state.tool = 'plant';
-      break;
-    case 'buySeed':
-      if (buySeed(state, click.crop, click.count)) audio.coin();
-      else audio.error();
-      break;
-    case 'sell':
-      if (sellHarvest(state)) audio.coin();
-      else audio.error();
-      break;
-    case 'fillOrder': {
-      const order = state.orders[click.index];
-      if (order && fillOrder(state, order.id)) audio.coin();
-      else audio.error();
-      break;
+      sfx.click();
+      return;
     }
-    case 'upgrade': {
-      const kinds = ['row', 'can', 'compost'];
-      const kind = kinds[click.index];
-      if (kind && buyUpgrade(state, kind)) {
-        layout = computeLayout(state);
-        audio.coin();
-      } else audio.error();
-      break;
+  }
+  for (let i = 0; i < layout.orders.length; i += 1) {
+    if (pointIn(layout.orders[i].fill, x, y)) {
+      if (fillOrder(state, i)) sfx.coin();
+      else sfx.error();
+      return;
     }
-    case 'endDay': {
-      const events = endDay(state);
-      audio.day();
-      layout = computeLayout(state);
-      if (events & 2) finishSeason();
-      break;
+  }
+  for (const btn of layout.upgrades) {
+    if (pointIn(btn, x, y)) {
+      if (buyUpgrade(state, btn.id)) sfx.coin();
+      else sfx.error();
+      return;
     }
-    case 'plot': {
-      const index = click.index;
-      let done = false;
-      if (state.tool === 'plant') { done = plantAt(state, index); if (done) audio.plant(); }
-      else if (state.tool === 'water') { done = waterAt(state, index); if (done) audio.water(); }
-      else if (state.tool === 'harvest') { done = harvestAt(state, index); if (done) audio.harvest(); }
-      else if (state.tool === 'spray') { done = sprayAt(state, index); if (done) audio.spray(); }
-      else if (state.tool === 'shovel') { done = clearAt(state, index); if (done) audio.dig(); }
-      if (!done) audio.error();
-      break;
+  }
+  for (let i = 0; i < layout.plots.length; i += 1) {
+    if (pointIn(layout.plots[i], x, y)) {
+      applyTool(i);
+      return;
     }
-    default:
-      break;
   }
 }
+
+function handleKey(key) {
+  sfx.unlock();
+  if (screen === 'title' && (key === 'space' || key === 'enter')) {
+    startSeason();
+    return;
+  }
+  if (screen === 'over' && (key === 'space' || key === 'enter')) {
+    startSeason();
+    return;
+  }
+  if (screen !== 'play') return;
+  if (key === 'p') {
+    state.paused = !state.paused;
+    announce(state.paused ? 'Paused.' : 'Playing.');
+    return;
+  }
+  if (state.paused) return;
+  const tool = TOOLS.find((t) => t.key === key);
+  if (tool) {
+    state.tool = tool.id;
+    sfx.click();
+    return;
+  }
+  if (key === 's') {
+    if (sellBasket(state) > 0) sfx.coin();
+    return;
+  }
+  if (key === 'e') {
+    const result = endDay(state, rng);
+    sfx.day();
+    if (result.over) finishSeason();
+    return;
+  }
+  if (key === 'm') {
+    const muted = sfx.toggleMuted();
+    setMessage(state, muted ? 'Sound off.' : 'Sound on.');
+  }
+}
+
+bindPointer(canvas, handleTap, (x, y) => {
+  state.cursor = x === null ? null : { x, y };
+});
+bindKeys(handleKey);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && screen === 'play' && !state.paused) {
+    state.paused = true;
+    announce('Paused.');
+  }
+});
+
+// The handle the outside world (driver, screenshots, playtest) reads.
+window.__garden = {
+  get screen() { return screen; },
+  get state() { return state; },
+  get layout() { return computeLayout(state, screen); },
+};
 
 function runShot(name) {
-  const scene = stageShot(name, state);
+  const scene = stageShot(name, state, rng, computeLayout(state, 'play'));
   screen = scene.screen;
-  best = scene.best;
-  layout = computeLayout(state);
+  layout = computeLayout(state, screen);
+  refreshStages(state);
   let painted = 0;
   function paint() {
-    renderer.draw(state, screen, best, layout, state.mouse ?? input.mouse, false);
+    layout = computeLayout(state, screen);
+    renderer.draw(state, screen, layout, { best });
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -175,33 +276,21 @@ function runShot(name) {
 }
 
 function runGame() {
-  function frame() {
+  let last = performance.now();
+  function frame(now) {
     requestAnimationFrame(frame);
-    const actions = input.takeActions();
-    const click = input.takeClick();
-    if (click) handleClick(click);
-    if (actions & ACTION_END_DAY && screen === SCREEN_PLAY && !showHelp) {
-      handleClick({ kind: 'endDay' });
-    } else if (actions & ACTION_CONFIRM && screen === SCREEN_TITLE && !showHelp) {
-      handleClick({ kind: 'start' });
-    } else if (actions & ACTION_CONFIRM && screen === SCREEN_OVER) {
-      handleClick({ kind: 'restart' });
-    }
-    if (started && screen === SCREEN_PLAY) state.audioMuted = audio.muted;
-    renderer.draw(state, screen, best, layout, input.mouse, showHelp);
+    const dt = Math.min(100, now - last);
+    last = now;
+    if (state.messageT > 0) state.messageT = Math.max(0, state.messageT - dt);
+    for (const f of state.floaters) f.t -= dt;
+    state.floaters = state.floaters.filter((f) => f.t > 0);
+    layout = computeLayout(state, screen);
+    refreshStages(state);
+    renderer.draw(state, screen, layout, { best });
   }
   announce('Sunny Hollow Garden. Press Space or click Start Gardening.');
   requestAnimationFrame(frame);
 }
-
-// What the playtest driver and the screenshot tool read: the live state,
-// the screen, the layout's rectangles and the goal.
-window.__garden = {
-  get state() { return state; },
-  get screen() { return screen; },
-  get layout() { return layout; },
-  get best() { return best; },
-};
 
 if (shot) runShot(shot);
 else runGame();

@@ -1,71 +1,80 @@
-// All sound is synthesized live with WebAudio — no audio files, no network.
-// A tiny blip synth: each effect is a short oscillator sweep plus a noise puff.
-export function createAudio() {
-  let context = null;
+// Synthesized sound for Sunny Hollow Garden: every effect is a small
+// WebAudio patch, so the game ships no audio files and makes no requests.
+// The context is created on the first click or keypress (browsers block
+// audio before a gesture); until then every call is a silent no-op.
+
+export function createSfx() {
+  let ctx = null;
   let muted = false;
+  let noiseBuf = null;
 
   function ensure() {
-    if (!context) {
-      try {
-        const Ctor = window.AudioContext || window.webkitAudioContext;
-        context = Ctor ? new Ctor() : null;
-      } catch {
-        context = null;
-      }
+    if (ctx) return ctx;
+    try {
+      const AC = window.AudioContext ?? window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+      const len = Math.floor(ctx.sampleRate * 0.5);
+      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+    } catch {
+      ctx = null;
     }
-    if (context && context.state === 'suspended') context.resume().catch(() => {});
-    return context;
+    return ctx;
   }
 
-  function tone(freqFrom, freqTo, seconds, type, gain) {
-    const ctx = ensure();
-    if (!ctx || muted) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const amp = ctx.createGain();
+  function tone(freq, dur, type, vol, when = 0, slideTo = null) {
+    if (muted) return;
+    const ac = ensure();
+    if (!ac) return;
+    const t0 = ac.currentTime + when;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freqFrom, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqTo), now + seconds);
-    amp.gain.setValueAtTime(gain, now);
-    amp.gain.exponentialRampToValueAtTime(0.001, now + seconds);
-    osc.connect(amp).connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + seconds + 0.02);
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain).connect(ac.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.05);
   }
 
-  function noise(seconds, gain, filterFreq) {
-    const ctx = ensure();
-    if (!ctx || muted) return;
-    const now = ctx.currentTime;
-    const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
+  function noise(dur, vol, filterFreq, when = 0) {
+    if (muted) return;
+    const ac = ensure();
+    if (!ac || !noiseBuf) return;
+    const t0 = ac.currentTime + when;
+    const src = ac.createBufferSource();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    const filter = ac.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = filterFreq;
-    const amp = ctx.createGain();
-    amp.gain.setValueAtTime(gain, now);
-    amp.gain.exponentialRampToValueAtTime(0.001, now + seconds);
-    src.connect(filter).connect(amp).connect(ctx.destination);
-    src.start(now);
+    const gain = ac.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(filter).connect(gain).connect(ac.destination);
+    src.start(t0);
+    src.stop(t0 + dur + 0.05);
   }
 
   return {
-    get muted() { return muted; },
-    toggleMute() { muted = !muted; return muted; },
     unlock() { ensure(); },
-    plant() { tone(300, 140, 0.12, 'triangle', 0.12); noise(0.08, 0.05, 900); },
-    water() { noise(0.28, 0.1, 1400); tone(520, 240, 0.25, 'sine', 0.05); },
-    harvest() { tone(520, 780, 0.12, 'triangle', 0.12); tone(780, 1040, 0.12, 'triangle', 0.1); },
-    coin() { tone(880, 880, 0.07, 'square', 0.06); tone(1320, 1320, 0.14, 'square', 0.06); },
-    spray() { noise(0.15, 0.09, 2600); },
-    dig() { noise(0.12, 0.08, 500); tone(180, 90, 0.1, 'triangle', 0.08); },
-    error() { tone(200, 120, 0.15, 'sawtooth', 0.05); },
-    day() { tone(440, 660, 0.2, 'triangle', 0.09); tone(660, 880, 0.25, 'triangle', 0.07); },
-    win() { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, f, 0.3, 'triangle', 0.12), i * 140)); },
-    lose() { [392, 330, 262, 196].forEach((f, i) => setTimeout(() => tone(f, f * 0.9, 0.3, 'triangle', 0.09), i * 160)); },
+    get muted() { return muted; },
+    toggleMuted() { muted = !muted; return muted; },
+    click() { tone(660, 0.06, 'triangle', 0.08); },
+    plant() { tone(300, 0.09, 'sine', 0.14, 0, 520); noise(0.08, 0.05, 900); },
+    water() { noise(0.35, 0.12, 1400); tone(520, 0.2, 'sine', 0.05, 0.05, 380); },
+    harvest() { tone(523, 0.1, 'triangle', 0.12); tone(659, 0.1, 'triangle', 0.12, 0.07); tone(784, 0.16, 'triangle', 0.12, 0.14); },
+    coin() { tone(988, 0.09, 'square', 0.06); tone(1319, 0.14, 'square', 0.06, 0.06); },
+    error() { tone(160, 0.16, 'sawtooth', 0.08, 0, 110); },
+    spray() { noise(0.22, 0.1, 3200); tone(880, 0.08, 'sine', 0.05, 0.02, 660); },
+    day() { tone(392, 0.12, 'triangle', 0.1); tone(523, 0.12, 'triangle', 0.1, 0.1); tone(659, 0.2, 'triangle', 0.1, 0.2); },
+    win() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.22, 'triangle', 0.12, i * 0.11)); },
+    lose() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.25, 'triangle', 0.1, i * 0.14)); },
   };
 }
