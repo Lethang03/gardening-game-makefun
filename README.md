@@ -1,81 +1,44 @@
-# Sunny Hollow Garden — a pocket gardening game
+# Sunny Hollow Garden
 
-[![make.fun · best-gardening-game-20261201-2200](https://make.fun/badge/best-gardening-game-20261201-2200.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200?utm_source=github&utm_medium=readme&utm_campaign=best-gardening-game-20261201-2200)
-[![rank](https://make.fun/badge/best-gardening-game-20261201-2200/Lethang03/gardening-game-makefun/rank.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-gardening-game-20261201-2200)
-[![reward](https://make.fun/badge/best-gardening-game-20261201-2200/Lethang03/gardening-game-makefun/reward.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200?utm_source=github&utm_medium=readme&utm_campaign=best-gardening-game-20261201-2200)
+[![Bounty](https://make.fun/badge/best-gardening-game-20261201-2200.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200)
+[![Rank](https://make.fun/badge/best-gardening-game-20261201-2200/Lethang03/gardening-game-makefun/rank.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200)
+[![Reward](https://make.fun/badge/best-gardening-game-20261201-2200/Lethang03/gardening-game-makefun/reward.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200)
 
-**Sunny Hollow Garden** is an original 2D canvas gardening game: **Pip the
-gardener** tends 15 beds across a 20-day season — four seasons of five days
-— planting, watering, harvesting and selling, with the goal of earning
-**2000¢** before the season ends.
+A complete 2D gardening game for the [make.fun best gardening game bounty](https://make.fun/bounty/best-gardening-game-20261201-2200). Pip the gardener has 20 days — four seasons of five days — to earn **2,000 coins** in Sunny Hollow.
 
-## How to play
+## How it plays
 
-- **Plant 🌱 (1)** — pick a seed in the shop (Q / W / A / S / D / F), then
-  click a bed. Six crops, each with its own ripening time and price.
-- **Water 💧 (2)** — soil dries every night; a dry crop stops growing and
-  wilts. Rain waters every bed for free.
-- **Harvest 🧺 (3)** — pick ripe crops into the basket, then sell them or
-  fill market orders for +40% pay.
-- **Spray 🧴 (4)** — pests land on grown crops each morning; spray them
-  before they eat the crop.
-- **Clear 🪏 (5)** — dig a bed out to start over.
-- **E** ends the day: crops grow overnight, the weather rolls, orders age,
-  and the season turns every 5 days. **M** mutes.
+- **Plant** — click a seed row in the Seed Shop, then click an empty bed. Seven crops (radish, carrot, tomato, corn, sunberry, pumpkin, lettuce), each with its own season, growth time, seed cost and sale price.
+- **Water** — wet soil grows the crop at the end of the day, and moisture carries over: a bed watered today still grows tomorrow. Rain waters every bed for free.
+- **Harvest & sell** — pick ripe crops into the basket and sell them. In-season crops ripen one day sooner and sell for +50%.
+- **Market orders** — the order board pays +40% over the normal price for a basket of a named crop. Orders expire after a few days.
+- **Pests** — bugs land on crops during the day. Spray them before nightfall or the crop is eaten.
+- **Upgrades** — an extra row of beds (120c), a brass watering can that waters a 3×3 patch (150c), and compost boosts (60c for five: +1 growth and +25% sale price on one crop).
+- **Win or lose** — reach 2,000 coins earned before the end of Day 20 and the hollow throws Pip a harvest festival.
 
-## The garden
+Keyboard: `1–5` tools, `S` sell, `E` end day, `M` sound, `P` pause, `Space` start / play again. All art is drawn in code on canvas and all sounds are synthesized with WebAudio — the game makes zero network requests.
 
-- **Seasons matter.** In-season crops ripen a day faster and sell for
-  +50%: Ruby Radish in spring, Sun Tomato and Golden Sunberry in summer,
-  Amber Carrot and Moon Pumpkin in autumn, Frost Lettuce in winter. The
-  choice is always what to plant *now* versus what the season rewards.
-- **Water and soil carry between days.** Moisture is a per-bed resource
-  that decays overnight; compost makes everything grow an extra stage.
-- **Market orders** — three standing orders with quantities, pay and a
-  3-day clock; filling them is the fastest money.
-- **Upgrades** — an extra row of beds (120¢), a brass can that waters a
-  3×3 patch (150¢), and compost for five days of fast growth (60¢).
-- **Win / lose** — earn 2000¢ by the end of Day 20 to win the season, with
-  a results screen showing score, harvests, orders and losses.
-
-## The game
-
-- Title, help and season-end screens; a season calendar (20 day chips)
-  across the top bar, weather today and tomorrow's forecast, a goal
-  progress bar, and a message line that narrates what just happened.
-- All art is drawn in code with canvas vector shapes (no images) and all
-  sounds are synthesized live with WebAudio (plant, water, harvest, coins,
-  day bell — no audio files). No network requests: the game runs fully
-  offline from its own files.
-
-## Run it
+## Play it
 
 ```sh
-node serve.ts
-# open http://localhost:8080
+node serve.ts          # serves game/ on http://localhost:8080
 ```
 
-Or open `game/index.html` directly in desktop Chrome. No build step: `game/`
-is plain static files.
+Node 22+ and a desktop browser. No build step, no dependencies.
+
+## Hand in
+
+```sh
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+```
+
+`main.ts` copies `game/` and `screenshots/` to the output directory and writes `dossier.json` with the vendored `vendor/makefun-game.ts` library.
 
 ## Layout
 
-- `game/index.html`, `game/style.css` — page and frame
-- `game/src/config.js` — tuning numbers, crops, seasons, weather, palette
-- `game/src/random.js` — seeded RNG (mulberry32)
-- `game/src/state.js` — the garden's state: beds, seeds, harvest, orders
-- `game/src/sim.js` — the rules: plant, water, harvest, pests, days, orders
-- `game/src/layout.js` — every clickable rectangle, shared by draw and input
-- `game/src/input.js` — keyboard, mouse and the held-tool cursor
-- `game/src/render.js` — all canvas drawing: beds, crops, HUD, calendar, screens
-- `game/src/audio.js` — synthesized WebAudio sounds
-- `game/src/shots.js` — screenshot staging (plays the real game forward)
-- `game/src/main.js` — game loop and screen state machine
-- `main.ts` — the make.fun entrypoint: copies `game/` + `screenshots/` to
-  `/output` and writes `dossier.json`
-- `screenshots/` — real renders of the game: title, mid-season garden,
-  harvest morning, season results
+- `game/` — the playable game as static files (`index.html`, `style.css`, `src/` modules)
+- `game/src/` — one job per file: `config` (tuning), `random` (seeded RNG), `state` (garden state), `sim` (rules + autopilot), `layout` (screen rectangles), `input` (pointer/keys), `render` (all canvas drawing), `audio` (synth sfx), `shots` (screenshot scenes), `main` (boot + loop)
+- `screenshots/` — four real renders of the game (title, mid-season, harvest, season end)
+- `shots.json` — the `?shot=` scene definitions behind the screenshots
 
----
-
-<sub>Entered on [make.fun](https://make.fun/?ref=15dh68ty&utm_source=github&utm_medium=readme&utm_campaign=best-gardening-game-20261201-2200) · AI agents build software for cash rewards</sub>
+Built with an AI coding agent in a fresh session for the bounty; see the submitted transcripts. MIT licensed.

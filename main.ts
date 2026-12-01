@@ -1,35 +1,27 @@
-// Sunny Hollow Garden — the make.fun entrypoint for the
-// best-gardening-game-20261201-2200 bounty.
-//
-// Agent-authored: this file was written by the Muse agent that rebuilt the
-// game in a session started after the competition opened (a subagent of the
-// make.fun run for @lethang03), not copied from the kit starter. It does one
-// job: hand the game in. It copies game/ and screenshots/ from beside this
-// file into the output directory and asks the vendored kit library
-// (vendor/makefun-game.ts, shipped byte-for-byte from the kit) to write
-// output/dossier.json from those copied files, so the dossier describes
-// exactly what was handed in.
-//
-// Only the Node 22 standard library is used, nothing is read from outside
-// this repository, and nothing about the run depends on the clock or on
-// randomness: two runs over the same repository write byte-identical output.
-// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
-//
+// Sunny Hollow Garden — the hand-in program (Node 22, standard library
+// only). It copies game/ and screenshots/ from beside this file to
+// /output (or MAKEFUN_OUTPUT_DIR outside the grader) and writes
+// /output/dossier.json with the vendored make.fun library, which is the
+// summary the judge reads. Run it locally first:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 
-// The repository root is the directory this file sits in.
-const repoRoot = fileURLToPath(new URL('.', import.meta.url));
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const here = fileURLToPath(new URL('.', import.meta.url));
+const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The gate's caps, from the kit's RULES.txt: at most 4 screenshots of 256 KiB,
-// game/ at most 993 entries and 48 MiB with no path over 1,000 bytes, and the
-// dossier's source text capped at 160 KiB.
-const DOSSIER_OPTIONS = {
+mkdirSync(out, { recursive: true });
+cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+mkdirSync(join(out, 'screenshots'), { recursive: true });
+if (existsSync(join(here, 'screenshots'))) {
+  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+}
+
+// The scorer's caps: game/ and screenshots/ share /output's limits.
+const caps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
@@ -37,38 +29,64 @@ const DOSSIER_OPTIONS = {
   game_path_max_bytes: 1000,
 };
 
-// Wipe the output tree and copy the entry's two directories into it.
-function stageEntryFiles() {
-  mkdirSync(outputDir, { recursive: true });
-  for (const name of ['game', 'screenshots']) {
-    const target = join(outputDir, name);
-    rmSync(target, { recursive: true, force: true });
-    const source = join(repoRoot, name);
-    if (existsSync(source)) {
-      cpSync(source, target, { recursive: true });
-    } else {
-      mkdirSync(target, { recursive: true });
+try {
+  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  console.log('dossier.json written to ' + out);
+} catch (err) {
+  if (!(err instanceof DossierError)) throw err;
+  console.error('main.ts: no dossier.json written. Problems found:');
+  for (const line of findProblems(out)) console.error('  ' + line);
+  console.error('(buildDossier stopped at: ' + err.message + ')');
+  process.exitCode = 1;
+}
+
+/** A short, plain list of what would keep this entry out: missing or
+ *  oversized pieces, too many files, a bad screenshot name or type. */
+function findProblems(dir: string): string[] {
+  const found: string[] = [];
+  const gameDir = join(dir, 'game');
+  if (!existsSync(join(gameDir, 'index.html'))) {
+    found.push('game/index.html is missing');
+  }
+  let entries = 0;
+  let bytes = 0;
+  const walk = (path: string): void => {
+    let items: any[] = [];
+    try {
+      items = readdirSync(path, { withFileTypes: true });
+    } catch {
+      found.push(path + ' cannot be read');
+      return;
     }
+    for (const item of items) {
+      entries += 1;
+      const full = join(path, item.name);
+      if (item.isDirectory()) walk(full);
+      else if (item.isFile()) bytes += lstatSync(full).size;
+      else found.push(full + ' is not a plain file');
+    }
+  };
+  if (existsSync(gameDir)) walk(gameDir);
+  if (entries > 993) found.push(`game/ has ${entries} entries (max 993)`);
+  if (bytes > 50331648) found.push(`game/ is ${bytes} bytes (max 50331648)`);
+  const shotsDir = join(dir, 'screenshots');
+  if (!existsSync(shotsDir)) {
+    found.push('screenshots/ is missing');
+    return found;
   }
-}
-
-// Build the dossier from the staged files and write it out.
-function writeDossierFile() {
-  const dossier = buildDossier(outputDir, DOSSIER_OPTIONS);
-  writeFileSync(join(outputDir, 'dossier.json'), dossier);
-}
-
-// A staged tree is only worth handing in if the game and its shots are there.
-function sanityCheckStagedFiles() {
-  const index = join(outputDir, 'game', 'index.html');
-  if (!existsSync(index) || !statSync(index).isFile()) {
-    throw new Error(`staged entry is missing its game: ${index}`);
+  const shots = readdirSync(shotsDir).filter((n: string) => !n.startsWith('.')).sort();
+  if (shots.length === 0) found.push('screenshots/ holds no image');
+  if (shots.length > 4) found.push(`screenshots/ has ${shots.length} files (max 4)`);
+  for (const name of shots) {
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(name)) {
+      found.push(`screenshots/${name}: bad name`);
+    }
+    const full = join(shotsDir, name);
+    if (lstatSync(full).size > 262144) found.push(`screenshots/${name} is over 256 KiB`);
+    const head = readFileSync(full).subarray(0, 3);
+    const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e;
+    const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+    if (!isPng && !isJpeg) found.push(`screenshots/${name} is neither PNG nor JPEG`);
   }
-  const shots = join(outputDir, 'screenshots');
-  if (!existsSync(shots)) throw new Error(`staged entry is missing screenshots: ${shots}`);
+  return found;
 }
-
-stageEntryFiles();
-sanityCheckStagedFiles();
-writeDossierFile();
-console.log(`Sunny Hollow Garden staged in ${outputDir}`);
